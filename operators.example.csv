@@ -1,0 +1,5 @@
+operator,format,target_num
+Jio,{num},<JIO_SERVICE_NUMBER>
+Airtel,{num},<AIRTEL_SERVICE_NUMBER>
+idea,CEL {num},<VI_SERVICE_NUMBER>
+Bsnl,Getloc {num},<BSNL_SERVICE_NUMBER>

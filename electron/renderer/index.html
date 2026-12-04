@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline';" />
+  <title>Location Tool</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <h1>Location Tool</h1>
+    <div id="runState" class="pill stopped">Stopped</div>
+  </header>
+
+  <!-- 1. OPERATOR ROUTING ------------------------------------------------ -->
+  <section class="panel">
+    <h2>1 · Operator routing</h2>
+    <p class="muted small">How each operator's request is built and where it's sent.
+       <b>format</b> uses <code>{num}</code> for the 91-prefixed number (e.g. <code>CEL {num}</code>);
+       <b>target_num</b> is the operator's service number. Edit and <b>Save routing</b>.</p>
+    <div class="table-wrap">
+      <table id="opGrid">
+        <thead>
+          <tr><th>operator</th><th>format</th><th>target_num</th><th></th></tr>
+        </thead>
+        <tbody id="opGridBody"></tbody>
+      </table>
+    </div>
+    <div class="row">
+      <button id="opAddBtn">+ Add operator</button>
+      <button id="opSaveBtn" class="primary">Save routing</button>
+      <span id="opStatus" class="status"></span>
+    </div>
+  </section>
+
+  <!-- 2. CONNECTION ------------------------------------------------------ -->
+  <section class="panel">
+    <h2>2 · Connection</h2>
+    <div class="net-box">
+      <div><span class="muted">Phone must join the same network as this PC:</span></div>
+      <div class="net-grid">
+        <div>Wi-Fi router</div><div id="netRouter">…</div>
+        <div>This PC</div><div id="netPc">…</div>
+        <div>Wi-Fi name (SSID)</div><div id="netSsid">…</div>
+      </div>
+    </div>
+
+    <div class="row">
+      <label>Phone IP
+        <input id="host" type="text" placeholder="192.168.x.x" />
+      </label>
+      <button id="scanBtn">Auto-detect phone</button>
+    </div>
+
+    <div class="row">
+      <label>Gateway password
+        <input id="password" type="text" placeholder="from the phone app" />
+      </label>
+      <button id="testBtn">Test connection</button>
+    </div>
+
+    <div id="connStatus" class="status"></div>
+  </section>
+
+  <!-- 3. NUMBERS TO LOCATE ----------------------------------------------- -->
+  <section class="panel">
+    <h2>3 · Numbers to locate</h2>
+    <p class="muted small">Enter each <b>mobile</b> number to locate, then Save. The tool picks the
+       operator-specific request format and service number automatically; status, reply and
+       location (lat/long + map link) fill in while it runs.</p>
+
+    <!-- Bulk add: paste many numbers, one per line -->
+    <details class="bulk">
+      <summary>Bulk add numbers</summary>
+      <p class="muted small">Paste mobile numbers below — one per line (commas or spaces also work).
+         Each becomes a new row to locate.</p>
+      <div class="bulk-grid">
+        <label>Mobile numbers (multi-line)
+          <textarea id="bulkNumbers" rows="6" placeholder="9876543210&#10;9123456789&#10;+91 98765 43210"></textarea>
+        </label>
+      </div>
+      <div class="row">
+        <button id="bulkAddBtn">Add as rows</button>
+        <span id="bulkStatus" class="status"></span>
+      </div>
+    </details>
+
+    <div class="table-wrap">
+      <table id="grid">
+        <thead>
+          <tr>
+            <th>mobile</th><th>operator</th><th>target_num</th><th>message</th>
+            <th>status</th><th>sent_at</th><th>reply</th>
+            <th>lat</th><th>long</th><th>map</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="gridBody"></tbody>
+      </table>
+    </div>
+    <div class="row">
+      <button id="addBtn">+ Add row</button>
+      <button id="saveBtn" class="primary">Save numbers</button>
+      <button id="fetchOpBtn">Fetch operators</button>
+      <button id="copyBtn">Copy CSV</button>
+      <button id="downloadBtn">Download CSV</button>
+      <span id="saveStatus" class="status"></span>
+    </div>
+  </section>
+
+  <!-- 4. RUN ------------------------------------------------------------- -->
+  <section class="panel">
+    <h2>4 · Run</h2>
+    <div class="row">
+      <button id="startBtn" class="primary">Start sending &amp; listening</button>
+      <button id="stopBtn" disabled>Stop</button>
+    </div>
+    <pre id="log" class="log"></pre>
+  </section>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

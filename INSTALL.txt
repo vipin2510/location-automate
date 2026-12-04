@@ -1,0 +1,63 @@
+============================================================
+  Location Tool — install on a Windows PC
+============================================================
+
+WHAT THIS DOES
+  Give a mobile number -> the tool finds its operator, sends that
+  operator's location request (via an Android phone running the
+  "SMS Gateway for Android" app) and writes the returned location
+  (lat/long + Google Maps link) back into messages.csv.
+
+------------------------------------------------------------
+1. REQUIREMENTS on the new PC
+------------------------------------------------------------
+  - Windows 10/11 (64-bit).
+  - Python 3.10+  ->  https://www.python.org/downloads/
+        During install, TICK "Add python.exe to PATH".
+  - An Android phone with the "SMS Gateway for Android" app
+    (Local Server mode, Online) on the SAME Wi-Fi as the PC.
+
+  (Node.js is NOT required — the app ships with a bundled Electron
+   runtime in electron\node_modules\electron\dist\electron.exe.)
+
+------------------------------------------------------------
+2. ONE-TIME SETUP
+------------------------------------------------------------
+  a) Unzip this folder anywhere, e.g. C:\location-tool
+
+  b) Install the Python packages. Open a terminal in the folder and run:
+        pip install -r requirements.txt
+     If your network blocks TLS, use:
+        pip install --use-feature=truststore -r requirements.txt
+
+  c) Open a firewall hole for the reply webhook (run once, as Admin):
+        netsh advfirewall firewall add rule name="location-tool webhook" dir=in action=allow protocol=TCP localport=8090
+
+  d) Webhook TLS certificate (REQUIRED — the gateway only delivers
+     replies over HTTPS, and the certificate must match THIS PC's IP).
+     The bundled server.crt / server.key were issued for the original
+     PC's IP, so on a different PC/IP you must re-issue them. See the
+     "Webhook certificate" section of README.md for the exact commands.
+
+------------------------------------------------------------
+3. RUN
+------------------------------------------------------------
+  Double-click:  Start SMS Tool.bat
+  Then in the window:
+    1) Operator routing  - check each operator's format & service number.
+    2) Connection        - Auto-detect the phone, enter the gateway
+                           password (shown in the phone app), Test.
+    3) Numbers to locate - enter mobile numbers, Save.
+    4) Run               - Start. Locations fill in as replies arrive.
+
+  A pre-recorded walkthrough is included: demo.mp4
+
+------------------------------------------------------------
+4. FILES
+------------------------------------------------------------
+  operators.csv   operator -> request format + service number (editable
+                  in the app under "Operator routing").
+  messages.csv    one row per number to locate (the app edits this).
+  config.json     gateway host/password + webhook port (the app edits the
+                  connection fields; re-enter them for this PC).
+  sms_tool.py     the backend the app launches.

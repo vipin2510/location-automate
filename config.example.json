@@ -1,0 +1,16 @@
+{
+  "gateway": {
+    "host": "192.168.1.100",
+    "port": 8080,
+    "username": "sms",
+    "password": ""
+  },
+  "webhook": {
+    "port": 8090
+  },
+  "file_path": "messages.csv",
+  "send_delay_seconds": 15,
+  "daily_send_limit": 90,
+  "inbox_poll_seconds": 15,
+  "use_webhook": false
+}

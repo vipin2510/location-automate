@@ -1,0 +1,29 @@
+# --- Secrets / machine-specific (never commit) ---
+config.json
+server.key
+server.crt
+server.csr
+csr.json
+operators.csv
+.claude/
+
+# --- Personal data: numbers, replies, logs ---
+messages.csv
+messages.*.csv
+messages.xlsx
+*.log
+seen_inbox*.json
+*.tmp
+
+# --- Build output & large binaries ---
+*.zip
+demo.mp4
+demo.webm
+electron/node_modules/
+electron/dist/
+__pycache__/
+*.pyc
+
+# Clean templates used by the electron build
+!electron/build-extra/config.json
+!electron/build-extra/messages.csv

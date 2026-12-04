@@ -1,0 +1,88 @@
+{
+  "name": "sms-tool-ui",
+  "version": "1.0.0",
+  "description": "Desktop UI for the xlsx/csv SMS automation tool",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis"
+  },
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^32.0.0"
+  },
+  "dependencies": {
+    "papaparse": "^5.4.1"
+  },
+  "build": {
+    "appId": "com.locationautomate.app",
+    "productName": "Location Automate",
+    "asar": true,
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../sms_tool.py",
+        "to": "sms_tool.py"
+      },
+      {
+        "from": "../operator_lookup.py",
+        "to": "operator_lookup.py"
+      },
+      {
+        "from": "../setup_webhook.py",
+        "to": "setup_webhook.py"
+      },
+      {
+        "from": "../operators.csv",
+        "to": "operators.csv"
+      },
+      {
+        "from": "../requirements.txt",
+        "to": "requirements.txt"
+      },
+      {
+        "from": "../server.crt",
+        "to": "server.crt"
+      },
+      {
+        "from": "../server.key",
+        "to": "server.key"
+      },
+      {
+        "from": "build-extra/config.json",
+        "to": "config.json"
+      },
+      {
+        "from": "build-extra/messages.csv",
+        "to": "messages.csv"
+      }
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "LocationAutomate-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Location Automate"
+    }
+  }
+}
