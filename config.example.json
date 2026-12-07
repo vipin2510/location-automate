@@ -12,5 +12,17 @@
   "send_delay_seconds": 15,
   "daily_send_limit": 90,
   "inbox_poll_seconds": 15,
-  "use_webhook": false
+  "use_webhook": false,
+  "webhook_signing_key": "",
+  "workflow": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 8787,
+    "request_keyword": "LOC",
+    "response_template": "Your request {request_id} is complete. Assignment: {assignment_code}. Map: {maps_link}",
+    "consent_ttl_hours": 24,
+    "result_ttl_hours": 24,
+    "strict_reply_sender": true,
+    "trusted_reply_senders": []
+  }
 }

@@ -30,20 +30,35 @@ async function loadConn() {
   $('password').value = cfg.password || '';
 }
 
+$('dashboardBtn').addEventListener('click', async () => {
+  try {
+    await window.api.openWorkflowDashboard();
+    appendLog({ label: 'ui', line: 'Opened operator dashboard. If this is the first run, create an admin account with workflow_admin.py.' });
+  } catch (e) {
+    appendLog({ label: 'err', line: `Could not open operator dashboard: ${e.message}` });
+  }
+});
+
 $('scanBtn').addEventListener('click', async () => {
   const status = $('connStatus');
   if (!subnet) { status.className = 'status bad'; status.textContent = 'No local network detected.'; return; }
   status.className = 'status'; status.textContent = `Scanning ${subnet}.1–254 for the phone…`;
   $('scanBtn').disabled = true;
-  const res = await window.api.scanGateway({ subnet, port });
-  $('scanBtn').disabled = false;
-  if (res.found) {
-    $('host').value = res.found;
-    status.className = 'status ok';
-    status.textContent = `Found a device at ${res.found}. Enter the password and Test.`;
-  } else {
+  try {
+    const res = await window.api.scanGateway({ subnet, port });
+    if (res.found) {
+      $('host').value = res.found;
+      status.className = 'status ok';
+      status.textContent = `Found a device at ${res.found}. Enter the password and Test.`;
+    } else {
+      status.className = 'status bad';
+      status.textContent = `No device found on port ${port}. Is Local Server Online and on this Wi-Fi?`;
+    }
+  } catch (e) {
     status.className = 'status bad';
-    status.textContent = 'No device found on port 8080. Is the app’s Local Server "Online" and on this Wi-Fi?';
+    status.textContent = `Gateway scan failed: ${e.message}`;
+  } finally {
+    $('scanBtn').disabled = false;
   }
 });
 
@@ -53,28 +68,38 @@ $('testBtn').addEventListener('click', async () => {
   const password = $('password').value;
   if (!host) { status.className = 'status bad'; status.textContent = 'Enter the phone IP first.'; return; }
   status.className = 'status'; status.textContent = 'Testing…';
-  const r = await window.api.testConnection({ host, port, user: username, password });
-  if (r.ok) {
-    await window.api.saveConfig({ host, password });
-    status.className = 'status ok';
-    const chg = r.charging ? ', charging' : '';
-    status.textContent = `Connected ✓  battery ${r.battery}%${chg}, internet ${r.connection ? 'up' : 'down'} (app v${r.version}). Settings saved.`;
-  } else {
+  try {
+    const r = await window.api.testConnection({ host, port, user: username, password });
+    if (r.ok) {
+      await window.api.saveConfig({ host, password });
+      status.className = r.warning ? 'status' : 'status ok';
+      const chg = r.charging ? ', charging' : '';
+      status.textContent = `Connected ✓  gateway health ${r.status || 'unknown'}, battery ${r.battery ?? 'unknown'}%${chg}, internet ${r.connection ? 'up' : 'down'} (app v${r.version || 'unknown'}). Settings saved.`;
+    } else {
+      status.className = 'status bad';
+      status.textContent = `Failed: ${r.error}`;
+    }
+  } catch (e) {
     status.className = 'status bad';
-    status.textContent = `Failed: ${r.error}`;
+    status.textContent = `Connection test failed: ${e.message}`;
   }
 });
 
 // ------------------------------------------------------------- numbers grid
 
+function escapeHtml(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+}
+
 function statusBadge(s) {
-  const v = (s || '').toLowerCase();
+  const v = String(s || '').toLowerCase();
   let cls = 'pending', text = s || 'pending';
   if (v.startsWith('replied')) cls = 'replied';
-  else if (v.startsWith('sent')) cls = 'sent';
-  else if (v.startsWith('error')) { cls = 'error'; text = 'error'; }
-  else if (v.startsWith('no route') || v.startsWith('operator unknown')) { cls = 'error'; }
-  return `<span class="badge ${cls}">${text}</span>`;
+  else if (v.startsWith('sent') || v.startsWith('sending')) cls = 'sent';
+  else if (v.startsWith('error') || v.startsWith('unknown') || v.startsWith('no route') || v.startsWith('operator unknown')) cls = 'error';
+  return `<span class="badge ${cls}">${escapeHtml(text)}</span>`;
 }
 
 // Render a single read-only display cell for the given key.
@@ -106,11 +131,12 @@ function renderRow(row, index) {
   const status = (row.status || '').trim();
   const pending = !status;                                  // never sent yet
   const replied = status.toLowerCase().startsWith('replied'); // finished
+  const workflowManaged = Boolean(row.request_id);
   if (!pending) tr.classList.add('sent');
 
   // mobile — editable while the row is still pending, otherwise locked
   const mobileTd = document.createElement('td');
-  if (pending) {
+  if (pending && !workflowManaged) {
     const inp = document.createElement('input');
     inp.type = 'text';
     inp.value = row.mobile || '';
@@ -125,7 +151,7 @@ function renderRow(row, index) {
 
   // operator — a manual dropdown you can change any time until the row is
   // answered, so you can fix it when the automatic fetch fails or is wrong.
-  if (!replied) {
+  if (!replied && !workflowManaged) {
     const opTd = document.createElement('td');
     opTd.appendChild(operatorChoice(row.operator || ''));
     tr.appendChild(opTd);
@@ -141,7 +167,12 @@ function renderRow(row, index) {
   // action cell: delete a pending row, or resend an already-sent/failed one
   // (so a corrected operator can be tried again). Replied rows have no action.
   const act = document.createElement('td');
-  if (pending) {
+  if (workflowManaged) {
+    const tag = document.createElement('span');
+    tag.className = 'badge sent'; tag.textContent = 'workflow';
+    tag.title = 'Managed from the operator dashboard';
+    act.appendChild(tag);
+  } else if (pending) {
     const b = document.createElement('button');
     b.className = 'del'; b.title = 'Remove row'; b.textContent = '×';
     b.addEventListener('click', () => { tr.remove(); });
@@ -163,15 +194,23 @@ function renderRow(row, index) {
 async function resendRow(tr) {
   const idx = [...$('gridBody').children].indexOf(tr);
   if (idx < 0) return;
+  const rowStatus = tr.querySelector('td[data-key="status"]')?.textContent || '';
+  if (!window.confirm(`The previous SMS may already have been accepted. Check the phone gateway before retrying. Resend row ${idx + 2}?`)) return;
   const status = $('saveStatus');
-  await window.api.saveCsv(gridToRows()); // persist any operator change first
-  const r = await window.api.resetRows([idx]);
-  await loadGrid();
-  status.className = r.ok ? 'status ok' : 'status bad';
-  status.textContent = r.ok
-    ? 'Row queued to resend — it goes out on the next pass while running.'
-    : 'Resend failed.';
-  setTimeout(() => (status.textContent = ''), 4000);
+  try {
+    const saved = await window.api.saveCsv(gridToRows()); // persist any operator change first
+    if (!saved.ok) throw new Error(saved.error || 'Could not save the row before retrying.');
+    const r = await window.api.resetRows([idx]);
+    await loadGrid();
+    status.className = r.ok ? 'status ok' : 'status bad';
+    status.textContent = r.ok
+      ? 'Row queued to resend — it goes out on the next pass while running.'
+      : 'Resend failed.';
+  } catch (e) {
+    status.className = 'status bad';
+    status.textContent = `Resend failed: ${e.message}`;
+  }
+  setTimeout(() => (status.textContent = ''), 5000);
 }
 
 // A blank-allowed operator dropdown for the numbers grid. Blank = "(auto)":
@@ -235,9 +274,10 @@ async function loadGrid() {
 // Refresh read-only columns (operator/status/reply/location) without disturbing edits.
 async function refreshStatuses() {
   if (!running) return;
-  const rows = await window.api.loadCsv();
-  const trs = $('gridBody').querySelectorAll('tr');
-  rows.forEach((row, i) => {
+  try {
+    const rows = await window.api.loadCsv();
+    const trs = $('gridBody').querySelectorAll('tr');
+    rows.forEach((row, i) => {
     const tr = trs[i];
     if (!tr || dirtyRows.has(i)) return;
     const set = (key, val) => {
@@ -249,8 +289,12 @@ async function refreshStatuses() {
     };
     for (const key of READONLY) set(key, row[key]);
     // If a row became sent, lock its mobile input visually.
-    if (row.status && row.status.trim() && !tr.classList.contains('sent')) tr.classList.add('sent');
-  });
+      if (row.status && row.status.trim() && !tr.classList.contains('sent')) tr.classList.add('sent');
+    });
+  } catch (e) {
+    $('saveStatus').className = 'status bad';
+    $('saveStatus').textContent = `Refresh failed: ${e.message}`;
+  }
 }
 
 const EMPTY_ROW = () => ({
@@ -270,16 +314,17 @@ $('addBtn').addEventListener('click', () => {
 
 $('saveBtn').addEventListener('click', async () => {
   const status = $('saveStatus');
-  const rows = gridToRows();
-  const r = await window.api.saveCsv(rows);
-  if (r.ok) {
+  try {
+    const rows = gridToRows();
+    const r = await window.api.saveCsv(rows);
+    if (!r.ok) throw new Error(r.error || 'Save failed.');
     status.className = 'status ok';
     status.textContent = `Saved ${r.count} row(s).`;
     dirtyRows.clear();
     setTimeout(() => (status.textContent = ''), 3000);
-  } else {
+  } catch (e) {
     status.className = 'status bad';
-    status.textContent = 'Save failed.';
+    status.textContent = `Save failed: ${e.message}`;
   }
 });
 
@@ -326,33 +371,39 @@ $('fetchOpBtn').addEventListener('click', async () => {
   const trs = [...$('gridBody').querySelectorAll('tr')];
   btn.disabled = true;
   let done = 0;
-  for (const tr of trs) {
-    const num = cellValue(tr, 'mobile');
-    const opSel = tr.querySelector('select[data-key="operator"]');     // pending row
-    const opTd = tr.querySelector('td.readonly[data-key="operator"]'); // sent row
-    if (!opSel && !opTd) continue;
-    const current = opSel ? opSel.value.trim() : opTd.textContent.trim();
-    if (!num) { if (opSel) setSelectValue(opSel, ''); else opTd.textContent = ''; continue; }
-    if (current) continue; // already set (fetched or chosen manually) — skip
-    status.className = 'status';
-    status.textContent = `Looking up operators… (${done + 1})`;
-    const r = await window.api.lookupOperator(num);
-    const val = r.operator || '';
-    if (opSel) setSelectValue(opSel, val);
-    else opTd.textContent = val || `? (${r.error || 'unknown'})`;
-    done++;
-    await new Promise((res) => setTimeout(res, 300)); // be gentle on the endpoint
+  try {
+    for (const tr of trs) {
+      const num = cellValue(tr, 'mobile');
+      const opSel = tr.querySelector('select[data-key="operator"]');
+      const opTd = tr.querySelector('td.readonly[data-key="operator"]');
+      if (!opSel && !opTd) continue;
+      const current = opSel ? opSel.value.trim() : opTd.textContent.trim();
+      if (!num) { if (opSel) setSelectValue(opSel, ''); else opTd.textContent = ''; continue; }
+      if (current) continue;
+      status.className = 'status';
+      status.textContent = `Looking up operators… (${done + 1})`;
+      const r = await window.api.lookupOperator(num);
+      const val = r.operator || '';
+      if (opSel) setSelectValue(opSel, val);
+      else opTd.textContent = val || `? (${r.error || 'unknown'})`;
+      done++;
+      await new Promise((res) => setTimeout(res, 300));
+    }
+    const saved = await window.api.saveCsv(gridToRows());
+    if (!saved.ok) throw new Error(saved.error || 'Could not save operator results.');
+    status.className = 'status ok';
+    status.textContent = `Fetched operators for ${done} number(s) and saved.`;
+  } catch (e) {
+    status.className = 'status bad';
+    status.textContent = `Operator lookup failed: ${e.message}`;
+  } finally {
+    btn.disabled = false;
   }
-  // Persist the fetched operators (they live in a UI-owned column).
-  await window.api.saveCsv(gridToRows());
-  btn.disabled = false;
-  status.className = 'status ok';
-  status.textContent = `Fetched operators for ${done} number(s) and saved.`;
-  setTimeout(() => (status.textContent = ''), 4000);
+  setTimeout(() => (status.textContent = ''), 5000);
 });
 
 const CSV_HEADERS = ['mobile', 'operator', 'target_num', 'message', 'status', 'sent_at',
-  'reply', 'reply_at', 'lat', 'long', 'maps_link'];
+  'reply', 'reply_at', 'lat', 'long', 'maps_link', 'request_id', 'requester_mobile', 'assignment_code'];
 
 // Merge UI-owned columns (grid) with tool-written columns (disk) so exports
 // include replies/location captured by the backend.
@@ -396,14 +447,19 @@ $('copyBtn').addEventListener('click', async () => {
 
 $('downloadBtn').addEventListener('click', async () => {
   const status = $('saveStatus');
-  const rows = await currentRowsForExport();
-  const r = await window.api.exportCsv(rows);
-  if (r.ok) {
-    status.className = 'status ok';
-    status.textContent = `Saved CSV to ${r.filePath}`;
-  } else if (!r.canceled) {
+  try {
+    const rows = await currentRowsForExport();
+    const r = await window.api.exportCsv(rows);
+    if (r.ok) {
+      status.className = 'status ok';
+      status.textContent = `Saved CSV to ${r.filePath}`;
+    } else if (!r.canceled) {
+      status.className = 'status bad';
+      status.textContent = 'Export failed.';
+    }
+  } catch (e) {
     status.className = 'status bad';
-    status.textContent = 'Export failed.';
+    status.textContent = `Export failed: ${e.message}`;
   }
   setTimeout(() => (status.textContent = ''), 5000);
 });
@@ -479,13 +535,14 @@ $('opAddBtn').addEventListener('click', () => {
 
 $('opSaveBtn').addEventListener('click', async () => {
   const status = $('opStatus');
-  const r = await window.api.saveOperators(opGridToRows());
-  if (r.ok) {
+  try {
+    const r = await window.api.saveOperators(opGridToRows());
+    if (!r.ok) throw new Error(r.error || 'Save failed.');
     status.className = 'status ok';
     status.textContent = `Saved ${r.count} operator route(s).`;
-  } else {
+  } catch (e) {
     status.className = 'status bad';
-    status.textContent = 'Save failed.';
+    status.textContent = `Operator save failed: ${e.message}`;
   }
   setTimeout(() => (status.textContent = ''), 3000);
 });
@@ -515,11 +572,25 @@ $('startBtn').addEventListener('click', async () => {
   const password = $('password').value;
   if (!host) { $('connStatus').className = 'status bad'; $('connStatus').textContent = 'Set the phone IP first.'; return; }
   $('log').textContent = '';
-  const r = await window.api.startBackend({ host, password });
-  if (!r.ok) { appendLog({ label: 'err', line: r.error }); }
+  try {
+    const r = await window.api.startBackend({ host, password });
+    if (!r.ok) {
+      appendLog({ label: 'err', line: r.error });
+      $('connStatus').className = 'status bad';
+      $('connStatus').textContent = r.error;
+    }
+  } catch (e) {
+    appendLog({ label: 'err', line: e.message });
+  }
 });
 
-$('stopBtn').addEventListener('click', () => window.api.stopBackend());
+$('stopBtn').addEventListener('click', async () => {
+  try {
+    await window.api.stopBackend();
+  } catch (e) {
+    appendLog({ label: 'err', line: `Could not stop backend: ${e.message}` });
+  }
+});
 
 window.api.onLog(appendLog);
 window.api.onBackendState((s) => setRunning(s.running));
@@ -527,11 +598,17 @@ window.api.onBackendState((s) => setRunning(s.running));
 // ------------------------------------------------------------- init
 
 (async function init() {
-  await loadNetwork();
-  await loadConn();
-  await loadOperatorsGrid();
-  await loadGrid();
-  const st = await window.api.backendRunning();
-  setRunning(st.running);
-  setInterval(refreshStatuses, 3000);
+  try {
+    await loadNetwork();
+    await loadConn();
+    await loadOperatorsGrid();
+    await loadGrid();
+    const st = await window.api.backendRunning();
+    setRunning(st.running);
+    setInterval(() => { refreshStatuses(); }, 3000);
+  } catch (e) {
+    $('connStatus').className = 'status bad';
+    $('connStatus').textContent = `Application setup error: ${e.message}`;
+    appendLog({ label: 'err', line: `Application setup error: ${e.message}` });
+  }
 })();

@@ -31,19 +31,29 @@ QUERY = (
 
 
 def to_e164(raw: str) -> str:
-    """Normalise user input to E.164 (+<country><number>)."""
-    digits = "".join(ch for ch in raw if ch.isdigit())
-    if raw.strip().startswith("+"):
+    """Normalize an Indian mobile input to E.164 and reject malformed values."""
+    value = str(raw or "").strip()
+    digits = "".join(ch for ch in value if ch.isdigit())
+    if not digits:
+        raise ValueError("phone number is empty")
+    if value.startswith("+"):
+        if not 10 <= len(digits) <= 15:
+            raise ValueError("international phone number must contain 10-15 digits")
         return "+" + digits
-    if len(digits) == 10:                       # bare 10-digit Indian number
+    if len(digits) == 10:
         return "+" + DEFAULT_DIAL_CODE + digits
-    if digits.startswith(DEFAULT_DIAL_CODE):     # already has country code
+    if digits.startswith(DEFAULT_DIAL_CODE) and len(digits) == 12:
         return "+" + digits
-    return "+" + digits
+    if 10 <= len(digits) <= 15:
+        return "+" + digits
+    raise ValueError("phone number must be a 10-digit Indian number or a valid international number")
 
 
 def lookup(raw_number: str) -> dict:
-    phone = to_e164(raw_number)
+    try:
+        phone = to_e164(raw_number)
+    except ValueError as exc:
+        return {"number": str(raw_number or ""), "operator": None, "error": str(exc)}
     body = json.dumps({
         "query": QUERY,
         "variables": {"phoneNumber": phone, "localeSlug": LOCALE},
@@ -64,19 +74,30 @@ def lookup(raw_number: str) -> dict:
     try:
         with urllib.request.urlopen(req, context=ctx, timeout=20) as resp:
             data = json.loads(resp.read().decode())
-    except urllib.error.URLError as e:
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
         return {"number": phone, "operator": None, "error": str(e)}
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        return {"number": phone, "operator": None, "error": f"Invalid operator lookup response: {e}"}
 
-    if data.get("errors"):
-        return {"number": phone, "operator": None,
-                "error": data["errors"][0].get("message")}
+    if not isinstance(data, dict):
+        return {"number": phone, "operator": None, "error": "Unexpected operator lookup response"}
+    errors = data.get("errors")
+    if errors:
+        first = errors[0] if isinstance(errors, list) and errors else errors
+        message = first.get("message") if isinstance(first, dict) else str(first)
+        return {"number": phone, "operator": None, "error": message or "Operator lookup failed"}
 
-    prod = (data.get("data") or {}).get("productByAttributes")
-    if not prod:
+    payload = data.get("data")
+    prod = payload.get("productByAttributes") if isinstance(payload, dict) else None
+    if not isinstance(prod, dict):
         return {"number": phone, "operator": None,
                 "error": "No operator found (invalid number or not supported)"}
 
-    return {"number": phone, "operator": prod.get("brandName"),
+    brand = prod.get("brandName")
+    if not isinstance(brand, str) or not brand.strip():
+        return {"number": phone, "operator": None,
+                "error": "Operator lookup response did not include a brand name"}
+    return {"number": phone, "operator": brand.strip(),
             "slug": prod.get("slug"), "id": prod.get("id"), "error": None}
 
 

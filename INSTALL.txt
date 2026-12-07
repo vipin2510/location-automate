@@ -3,10 +3,12 @@
 ============================================================
 
 WHAT THIS DOES
-  Give a mobile number -> the tool finds its operator, sends that
-  operator's location request (via an Android phone running the
-  "SMS Gateway for Android" app) and writes the returned location
-  (lat/long + Google Maps link) back into messages.csv.
+  The original spreadsheet sender/reply workflow is retained. A new
+  incoming-SMS workflow is also included: allowlisted requesters send
+  LOC <target-number>, an operator reviews the request, records an
+  authorisation reference, and the target must reply YES <request-id>
+  from their own number before the existing operator SMS flow is queued.
+  Results are then sent to the original requester.
 
 ------------------------------------------------------------
 1. REQUIREMENTS on the new PC
@@ -14,11 +16,12 @@ WHAT THIS DOES
   - Windows 10/11 (64-bit).
   - Python 3.10+  ->  https://www.python.org/downloads/
         During install, TICK "Add python.exe to PATH".
+  - Node.js 18+ and npm -> https://nodejs.org/ (required for this source ZIP's desktop UI).
   - An Android phone with the "SMS Gateway for Android" app
     (Local Server mode, Online) on the SAME Wi-Fi as the PC.
 
-  (Node.js is NOT required — the app ships with a bundled Electron
-   runtime in electron\node_modules\electron\dist\electron.exe.)
+  Note: A separately built portable Windows package can bundle Electron.
+  This source ZIP does not include node_modules or the Electron binary.
 
 ------------------------------------------------------------
 2. ONE-TIME SETUP
@@ -27,30 +30,49 @@ WHAT THIS DOES
 
   b) Install the Python packages. Open a terminal in the folder and run:
         pip install -r requirements.txt
+     cd electron
+     npm ci
+     cd ..
      If your network blocks TLS, use:
         pip install --use-feature=truststore -r requirements.txt
 
-  c) Open a firewall hole for the reply webhook (run once, as Admin):
-        netsh advfirewall firewall add rule name="location-tool webhook" dir=in action=allow protocol=TCP localport=8090
+  c) No inbound firewall rule or webhook certificate is required for the
+     default reply-capture mode. The PC polls the Android phone's local
+     /inbox API over Wi-Fi.
 
-  d) Webhook TLS certificate (REQUIRED — the gateway only delivers
-     replies over HTTPS, and the certificate must match THIS PC's IP).
-     The bundled server.crt / server.key were issued for the original
-     PC's IP, so on a different PC/IP you must re-issue them. See the
-     "Webhook certificate" section of README.md for the exact commands.
+  d) Create the first dashboard administrator (password is prompted):
+        python workflow_admin.py create-account admin --role admin
+     Add the main user's sender number to the allowlist:
+        python workflow_admin.py allowlist-add +919876543210 --label "Control room"
+     Create operator accounts as needed:
+        python workflow_admin.py create-account operator01 --role operator
+
+  e) Optional only: inbox polling is the default and requires no inbound
+     firewall rule. If you enable use_webhook, first configure a strong
+     webhook_signing_key in config.json and the same HMAC key in the Android
+     gateway's Webhooks settings. Unsigned callbacks are rejected. Then run
+     "Fix Replies (run once per PC).bat" as Administrator to request a TLS
+     certificate for THIS PC's LAN IP and open the webhook port. Keep webhook
+     mode disabled if you do not need push notifications.
 
 ------------------------------------------------------------
 3. RUN
 ------------------------------------------------------------
-  Double-click:  Start SMS Tool.bat
+  Double-click:  Start SMS Tool.bat (after the one-time npm ci setup above)
   Then in the window:
-    1) Operator routing  - check each operator's format & service number.
-    2) Connection        - Auto-detect the phone, enter the gateway
-                           password (shown in the phone app), Test.
-    3) Numbers to locate - enter mobile numbers, Save.
-    4) Run               - Start. Locations fill in as replies arrive.
+    1) Operator routing  - configure authorised operator routes.
+    2) Connection        - Auto-detect the phone, enter its gateway password,
+                           then Test.
+    3) Run               - Start sending & listening.
+    4) Operator console - click Open operator dashboard and sign in.
 
-  A pre-recorded walkthrough is included: demo.mp4
+  A whitelisted requester texts LOC <target-number> to the Android SIM.
+  The operator selects a network and assignment code, enters the authorisation
+  reference, and requests target consent. Only a YES <request-id> reply from
+  the target's own number queues the existing operator request. NO declines it.
+  Request IDs are random 32-character hexadecimal values.
+  The dashboard is bound to 127.0.0.1 and is local to this PC.
+
 
 ------------------------------------------------------------
 4. FILES
@@ -58,6 +80,19 @@ WHAT THIS DOES
   operators.csv   operator -> request format + service number (editable
                   in the app under "Operator routing").
   messages.csv    one row per number to locate (the app edits this).
-  config.json     gateway host/password + webhook port (the app edits the
-                  connection fields; re-enter them for this PC).
+  config.json     gateway host/password + polling/webhook settings (the app
+                  edits the connection fields; configure them for this PC).
   sms_tool.py     the backend the app launches.
+  workflow.db     private SQLite request/allowlist/consent/audit/outbox database.
+  workflow_admin.py
+                  creates dashboard users and manages the sender allowlist.
+  workflow_api.py + dashboard/
+                  authenticated local operator dashboard and API.
+  send_state.json / seen_inbox.json
+                  runtime state for daily send limits and inbox deduplication.
+
+------------------------------------------------------------
+DEVELOPER: RUN THE TESTS
+------------------------------------------------------------
+  pip install -r requirements-dev.txt
+  python -m pytest -q          (all tests use mocked gateway responses; no SMS is sent)

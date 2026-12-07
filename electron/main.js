@@ -20,6 +20,7 @@ const CONFIG_PATH = path.join(PROJECT_DIR, 'config.json');
 const CSV_HEADERS = [
   'mobile', 'operator', 'target_num', 'message', 'status', 'sent_at',
   'reply', 'reply_at', 'lat', 'long', 'maps_link',
+  'request_id', 'requester_mobile', 'assignment_code',
 ];
 const EDITABLE = ['mobile'];
 // Columns the UI owns and writes back on Save (the rest — target_num/message/
@@ -33,11 +34,96 @@ let backend = null; // the spawned python child process
 // ---------------------------------------------------------------- helpers
 
 function readConfig() {
-  return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  if (!fs.existsSync(CONFIG_PATH)) {
+    throw new Error('config.json is missing. Copy config.example.json to config.json and configure the Android gateway.');
+  }
+  let cfg;
+  try {
+    cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  } catch (e) {
+    throw new Error(`Could not parse config.json: ${e.message}`);
+  }
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)
+      || !cfg.gateway || typeof cfg.gateway !== 'object' || Array.isArray(cfg.gateway)) {
+    throw new Error('config.json must contain a gateway object.');
+  }
+  return cfg;
+}
+
+function writeConfig(cfg) {
+  const tmp = CONFIG_PATH + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, CONFIG_PATH);
+}
+
+async function withSharedFileLock(targetPath, callback, timeoutMs = 20000) {
+  // Same lock-file protocol as sms_tool.py. This prevents the desktop grid and
+  // the Python worker from colliding while they update messages.csv.
+  const lockPath = `${targetPath}.lock`;
+  const token = `${process.pid}:${Date.now()}:${Math.random().toString(16).slice(2)}`;
+  const started = Date.now();
+  let fd = null;
+
+  while (fd === null) {
+    try {
+      fd = fs.openSync(lockPath, 'wx', 0o600);
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, token, created: Date.now() }), 'utf8');
+      fs.fsyncSync(fd);
+    } catch (e) {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch {}
+        fd = null;
+      }
+      if (e.code !== 'EEXIST') throw e;
+
+      try {
+        const state = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+        const pid = Number(state.pid);
+        let ownerAlive = false;
+        if (Number.isInteger(pid) && pid > 0) {
+          try { process.kill(pid, 0); ownerAlive = true; }
+          catch (probeError) { ownerAlive = probeError.code === 'EPERM'; }
+        }
+        if (!ownerAlive) {
+          try { fs.unlinkSync(lockPath); } catch (unlinkError) { if (unlinkError.code !== 'ENOENT') throw unlinkError; }
+          continue;
+        }
+      } catch (readError) {
+        if (readError.code === 'ENOENT') continue;
+        try {
+          const age = Date.now() - fs.statSync(lockPath).mtimeMs;
+          if (age > 300000) { fs.unlinkSync(lockPath); continue; }
+        } catch (statError) { if (statError.code === 'ENOENT') continue; }
+      }
+
+      if (Date.now() - started >= timeoutMs) {
+        throw new Error(`Timed out waiting for ${path.basename(targetPath)} to finish saving in the other application.`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  try {
+    return await callback();
+  } finally {
+    try { fs.closeSync(fd); } catch {}
+    try {
+      const state = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+      if (state.token === token) fs.unlinkSync(lockPath);
+    } catch {}
+  }
 }
 
 function dataPath(cfg) {
   return path.join(PROJECT_DIR, cfg.file_path || cfg.xlsx_path || 'messages.csv');
+}
+
+function assertCsvDataPath(cfg) {
+  const file = dataPath(cfg);
+  if (path.extname(file).toLowerCase() !== '.csv') {
+    throw new Error('The Electron grid currently edits CSV files only. The Python command-line backend supports XLSX. Set file_path to messages.csv before using the desktop grid; the XLSX file was not changed.');
+  }
+  return file;
 }
 
 function send(channel, payload) {
@@ -91,6 +177,14 @@ function execFileAsync(cmd, args) {
   });
 }
 
+function isPrivateIPv4(address) {
+  const octets = String(address || '').split('.').map(Number);
+  if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  return octets[0] === 10
+    || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
+    || (octets[0] === 192 && octets[1] === 168);
+}
+
 // ---------------------------------------------------------------- IPC: network
 
 ipcMain.handle('get-network-info', async () => {
@@ -98,7 +192,7 @@ ipcMain.handle('get-network-info', async () => {
   let pcIp = '';
   for (const addrs of Object.values(os.networkInterfaces())) {
     for (const a of addrs || []) {
-      if (a.family === 'IPv4' && !a.internal && a.address.startsWith('192.168.')) {
+      if (a.family === 'IPv4' && !a.internal && isPrivateIPv4(a.address) && !pcIp) {
         pcIp = a.address;
       }
     }
@@ -139,9 +233,14 @@ ipcMain.handle('test-connection', async (_e, { host, port, user, password }) => 
     const h = await httpGetJson(host, port, '/health', user, password, 8000);
     const checks = h.checks || {};
     const val = (k) => (checks[k] ? checks[k].observedValue : undefined);
+    const healthStatus = String(h.status || 'unknown').toLowerCase();
+    if (healthStatus === 'fail') {
+      return { ok: false, error: 'Gateway responded, but its health status is FAIL.', status: h.status, version: h.version };
+    }
     return {
       ok: true,
       status: h.status,
+      warning: healthStatus === 'warn',
       battery: val('battery:level'),
       charging: val('battery:charging') === 1,
       connection: val('connection:status') === 1,
@@ -166,9 +265,9 @@ ipcMain.handle('load-config', async () => {
 
 ipcMain.handle('save-config', async (_e, { host, password }) => {
   const cfg = readConfig(); // preserve every key the UI does not edit
-  if (host !== undefined) cfg.gateway.host = host;
-  if (password !== undefined) cfg.gateway.password = password;
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  if (host !== undefined) cfg.gateway.host = String(host).trim();
+  if (password !== undefined) cfg.gateway.password = String(password);
+  writeConfig(cfg);
   return { ok: true };
 });
 
@@ -190,18 +289,18 @@ function parseCsv(text) {
 }
 
 function readCsvRows(cfg) {
-  const p = dataPath(cfg);
+  const p = assertCsvDataPath(cfg);
   if (!fs.existsSync(p)) return [];
   return parseCsv(fs.readFileSync(p, 'utf8'));
 }
 
 function writeCsvRows(cfg, rows) {
-  const p = dataPath(cfg);
+  const p = assertCsvDataPath(cfg);
   const body = Papa.unparse(
     { fields: CSV_HEADERS, data: rows.map((r) => CSV_HEADERS.map((h) => r[h] || '')) },
     { newline: '\r\n' }
   );
-  const tmp = p + '.tmp';
+  const tmp = `${p}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmp, '﻿' + body, 'utf8'); // BOM so Excel opens it cleanly
   fs.renameSync(tmp, p);
 }
@@ -212,13 +311,16 @@ ipcMain.handle('load-csv', async () => readCsvRows(readConfig()));
 // them (mobile + operator are kept; the user may have just corrected operator).
 ipcMain.handle('reset-rows', async (_e, indices) => {
   const cfg = readConfig();
-  const disk = readCsvRows(cfg);
-  const set = new Set(indices || []);
-  const wipe = ['target_num', 'message', 'status', 'sent_at',
-    'reply', 'reply_at', 'lat', 'long', 'maps_link'];
-  disk.forEach((r, i) => { if (set.has(i)) wipe.forEach((k) => (r[k] = '')); });
-  writeCsvRows(cfg, disk);
-  return { ok: true, count: set.size };
+  const p = assertCsvDataPath(cfg);
+  return withSharedFileLock(p, () => {
+    const disk = readCsvRows(cfg);
+    const set = new Set((Array.isArray(indices) ? indices : []).filter((i) => Number.isInteger(i) && i >= 0));
+    const wipe = ['target_num', 'message', 'status', 'sent_at',
+      'reply', 'reply_at', 'lat', 'long', 'maps_link', 'request_id', 'requester_mobile', 'assignment_code'];
+    disk.forEach((r, i) => { if (set.has(i)) wipe.forEach((k) => (r[k] = '')); });
+    writeCsvRows(cfg, disk);
+    return { ok: true, count: set.size };
+  });
 });
 
 // ---------------------------------------------------------------- IPC: operators table
@@ -289,18 +391,25 @@ function diskColumnsMatch(base, mobile) {
 // what's on disk, or whose number changed, start fresh so the backend sends them.
 ipcMain.handle('save-csv', async (_e, gridRows) => {
   const cfg = readConfig();
-  const disk = readCsvRows(cfg);
-  const merged = gridRows.map((g, i) => {
-    const base = disk[i] || {};
-    const keep = diskColumnsMatch(base, g.mobile);
-    const row = {};
-    CSV_HEADERS.forEach((h) => {
-      row[h] = UI_COLUMNS.includes(h) ? (g[h] || '') : (keep ? (base[h] || '') : '');
+  const p = assertCsvDataPath(cfg);
+  if (!Array.isArray(gridRows)) throw new Error('Invalid grid data: expected an array of rows.');
+  return withSharedFileLock(p, () => {
+    // Read, merge and write under one shared lock, so a concurrent Python save
+    // cannot be lost between reading the backend-owned status/reply columns
+    // and writing the user's edited mobile/operator fields.
+    const disk = readCsvRows(cfg);
+    const merged = gridRows.map((g, i) => {
+      const base = disk[i] || {};
+      const keep = diskColumnsMatch(base, g.mobile);
+      const row = {};
+      CSV_HEADERS.forEach((h) => {
+        row[h] = UI_COLUMNS.includes(h) ? (g[h] || '') : (keep ? (base[h] || '') : '');
+      });
+      return row;
     });
-    return row;
+    writeCsvRows(cfg, merged);
+    return { ok: true, count: merged.length };
   });
-  writeCsvRows(cfg, merged);
-  return { ok: true, count: merged.length };
 });
 
 // ---------------------------------------------------------------- IPC: operator lookup
@@ -392,6 +501,17 @@ ipcMain.handle('open-external', async (_e, url) => {
   return { ok: true };
 });
 
+ipcMain.handle('open-workflow-dashboard', async () => {
+  const cfg = readConfig();
+  const wf = cfg.workflow || {};
+  const host = wf.host || '127.0.0.1';
+  const port = Number(wf.port || 8787);
+  if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('Dashboard must use a loopback host.');
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid dashboard port in config.json.');
+  await shell.openExternal(`http://${host}:${port}/`);
+  return { ok: true };
+});
+
 // ---------------------------------------------------------------- IPC: backend
 
 function pipeLines(stream, label) {
@@ -405,39 +525,50 @@ function pipeLines(stream, label) {
 }
 
 ipcMain.handle('start-backend', async (_e, { host, password }) => {
-  if (backend) return { ok: false, error: 'Already running' };
+  if (backend) return { ok: false, error: 'Backend is already running.' };
+  if (!String(host || '').trim()) return { ok: false, error: 'Enter the Android phone IP address first.' };
+  if (!String(password || '')) return { ok: false, error: 'Enter the Local Server password from the Android app.' };
 
-  // Persist the latest connection settings before the Python tool reads them.
-  const cfg = readConfig();
-  if (host !== undefined) cfg.gateway.host = host;
-  if (password !== undefined) cfg.gateway.password = password;
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
-
-  // Replies are captured by polling the gateway inbox (no cert needed). Only
-  // warn about missing TLS files if the optional webhook is explicitly enabled.
-  if (cfg.use_webhook) {
-    const certOk = fs.existsSync(path.join(PROJECT_DIR, cfg.webhook.certfile || 'server.crt'))
-      && fs.existsSync(path.join(PROJECT_DIR, cfg.webhook.keyfile || 'server.key'));
-    if (!certOk) send('backend-log', { label: 'ui', line: 'Note: webhook is on but server.crt/server.key are missing — run setup_webhook.py. Replies still arrive via inbox polling.' });
-  }
-
+  let cfg;
   try {
-    backend = spawn('python', ['sms_tool.py'], { cwd: PROJECT_DIR, windowsHide: true });
+    cfg = readConfig();
+    cfg.gateway.host = String(host).trim();
+    cfg.gateway.password = String(password);
+    writeConfig(cfg);
   } catch (e) {
-    backend = null;
-    return { ok: false, error: e.message };
+    return { ok: false, error: `Could not save configuration: ${e.message}` };
   }
 
-  pipeLines(backend.stdout, 'out');
-  pipeLines(backend.stderr, 'err');
-  backend.on('error', (e) => {
-    send('backend-log', { label: 'err', line: `Failed to start python: ${e.message}` });
-    backend = null;
+  if (cfg.use_webhook) {
+    const certOk = fs.existsSync(path.join(PROJECT_DIR, cfg.webhook?.certfile || 'server.crt'))
+      && fs.existsSync(path.join(PROJECT_DIR, cfg.webhook?.keyfile || 'server.key'));
+    if (!certOk) send('backend-log', { label: 'ui', line: 'Webhook is enabled but TLS files are missing. Inbox polling will continue; run setup_webhook.py only if you need webhook delivery.' });
+  }
+
+  let child;
+  try {
+    child = spawn(process.env.PYTHON || 'python', ['sms_tool.py'], { cwd: PROJECT_DIR, windowsHide: true });
+    backend = child;
+    await new Promise((resolve, reject) => {
+      const onSpawn = () => { child.removeListener('error', onError); resolve(); };
+      const onError = (err) => { child.removeListener('spawn', onSpawn); reject(err); };
+      child.once('spawn', onSpawn);
+      child.once('error', onError);
+    });
+  } catch (e) {
+    if (backend === child) backend = null;
     send('backend-state', { running: false });
+    return { ok: false, error: `Could not start Python backend: ${e.message}` };
+  }
+
+  if (child.stdout) pipeLines(child.stdout, 'out');
+  if (child.stderr) pipeLines(child.stderr, 'err');
+  child.on('error', (e) => {
+    send('backend-log', { label: 'err', line: `Python backend error: ${e.message}` });
   });
-  backend.on('exit', (code) => {
-    send('backend-log', { label: 'ui', line: `Backend stopped (exit ${code}).` });
-    backend = null;
+  child.on('exit', (code, signal) => {
+    send('backend-log', { label: 'ui', line: `Backend stopped (exit ${code}${signal ? `, signal ${signal}` : ''}).` });
+    if (backend === child) backend = null;
     send('backend-state', { running: false });
   });
 

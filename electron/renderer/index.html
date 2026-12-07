@@ -9,7 +9,7 @@
 <body>
   <header>
     <h1>Location Tool</h1>
-    <div id="runState" class="pill stopped">Stopped</div>
+    <div class="row"><button id="dashboardBtn">Open operator dashboard</button><div id="runState" class="pill stopped">Stopped</div></div>
   </header>
 
   <!-- 1. OPERATOR ROUTING ------------------------------------------------ -->
@@ -54,7 +54,7 @@
 
     <div class="row">
       <label>Gateway password
-        <input id="password" type="text" placeholder="from the phone app" />
+        <input id="password" type="password" autocomplete="off" placeholder="from the phone app" />
       </label>
       <button id="testBtn">Test connection</button>
     </div>
