@@ -1,25 +1,19 @@
-"""Re-issue the webhook TLS certificate for THIS PC's LAN IP, and open the
-firewall so the phone can deliver incoming-SMS webhooks.
+"""Prepare optional HTTPS webhook delivery for THIS PC's LAN IP.
 
-WHY YOU NEED THIS
------------------
-Sending uses an OUTGOING call from this PC to the phone, so it works anywhere.
-Receiving a reply is the opposite: the phone's SMS Gateway app pushes the
-incoming SMS to this PC over HTTPS. For that it must (a) reach this PC on the
-webhook port through the firewall, and (b) trust the TLS certificate, which is
-only valid for ONE specific IP. The certificate shipped in the package was
-issued for the PC it was built on - on any other PC (a different IP) the phone
-refuses the connection and replies never arrive.
+The default application mode polls the Android gateway's authenticated
+/inbox endpoint and does not require this script, an inbound firewall rule or
+PC-side TLS files. Run this script only when use_webhook=true in config.json.
 
-Run this ONCE on each PC where the tool is installed, and again if the PC's IP
-changes (a DHCP reservation on the router avoids that). It will:
+It prepares the optional phone-to-PC push path. The gateway must be able to
+reach this PC on the configured webhook port and trust a TLS certificate for
+this PC's LAN IP. Run it again if that IP changes. It will:
   1. Work out this PC's LAN IP on the route to the phone (from config.json).
   2. Generate a fresh server.key + CSR for that IP.
   3. Get it signed by the SMS Gate CA and save server.crt.
   4. Open the Windows firewall for the webhook port.
 
 Usage:
-  python setup_webhook.py            # do it for real
+  python setup_webhook.py            # prepare optional webhook mode
   python setup_webhook.py --dry-run  # show the IP + CSR, don't contact the CA
 """
 
@@ -38,11 +32,23 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 BASE_DIR = Path(__file__).resolve().parent
-CONFIG = json.loads((BASE_DIR / "config.json").read_text(encoding="utf-8"))
-GATEWAY = CONFIG["gateway"]
-WEBHOOK_PORT = int(CONFIG["webhook"]["port"])
-CERT_FILE = BASE_DIR / CONFIG["webhook"].get("certfile", "server.crt")
-KEY_FILE = BASE_DIR / CONFIG["webhook"].get("keyfile", "server.key")
+CONFIG_PATH = BASE_DIR / "config.json"
+try:
+    CONFIG = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+except FileNotFoundError:
+    raise SystemExit("ERROR: config.json is missing. Copy config.example.json to config.json and configure the gateway first.")
+except (OSError, json.JSONDecodeError) as exc:
+    raise SystemExit(f"ERROR: could not read config.json: {exc}")
+GATEWAY = CONFIG.get("gateway") or {}
+WEBHOOK = CONFIG.get("webhook") or {}
+try:
+    WEBHOOK_PORT = int(WEBHOOK.get("port", 8090))
+except (TypeError, ValueError):
+    raise SystemExit("ERROR: webhook.port must be a number between 1 and 65535.")
+if not 1 <= WEBHOOK_PORT <= 65535:
+    raise SystemExit("ERROR: webhook.port must be a number between 1 and 65535.")
+CERT_FILE = BASE_DIR / str(WEBHOOK.get("certfile", "server.crt"))
+KEY_FILE = BASE_DIR / str(WEBHOOK.get("keyfile", "server.key"))
 CSR_FILE = BASE_DIR / "server.csr"
 
 CA_URL = "https://ca.sms-gate.app/api/v1/csr"
@@ -97,10 +103,18 @@ def make_key_and_csr(ip):
 def request_certificate(csr_pem):
     """Submit the CSR to the SMS Gate CA and return the signed certificate PEM."""
     print(f"Submitting CSR to {CA_URL} ...")
-    r = requests.post(CA_URL, json={"content": csr_pem}, timeout=30)
+    try:
+        r = requests.post(CA_URL, json={"content": csr_pem}, timeout=(5, 30))
+    except requests.RequestException as exc:
+        sys.exit(f"ERROR: could not contact the SMS Gateway certificate service: {exc}")
     if r.status_code >= 400:
         sys.exit(f"ERROR: CA rejected the CSR ({r.status_code}): {r.text}")
-    data = r.json()
+    try:
+        data = r.json()
+    except ValueError as exc:
+        sys.exit(f"ERROR: certificate service returned invalid JSON: {exc}")
+    if not isinstance(data, dict):
+        sys.exit("ERROR: certificate service returned an unexpected response.")
     request_id = data.get("request_id")
     status = data.get("status")
     if data.get("certificate") and status == "approved":
@@ -115,11 +129,22 @@ def request_certificate(csr_pem):
         if status == "denied":
             sys.exit(f"ERROR: CA denied the request: {data.get('message')}")
         time.sleep(POLL_SECONDS)
-        g = requests.get(f"{CA_URL}/{request_id}", timeout=30)
+        try:
+            g = requests.get(f"{CA_URL}/{request_id}", timeout=(5, 30))
+        except requests.RequestException as exc:
+            print(f"  (status check failed: {exc}; retrying)")
+            continue
         if g.status_code >= 400:
             print(f"  (status check returned {g.status_code}, retrying)")
             continue
-        data = g.json()
+        try:
+            data = g.json()
+        except ValueError:
+            print("  (status check returned invalid JSON; retrying)")
+            continue
+        if not isinstance(data, dict):
+            print("  (status check returned an unexpected response; retrying)")
+            continue
         status = data.get("status")
         print(f"  status: {status}")
     if data.get("certificate"):
@@ -183,10 +208,20 @@ def main():
     for f in (CERT_FILE, KEY_FILE):
         if f.exists():
             f.replace(f.with_suffix(f.suffix + ".bak"))
-    KEY_FILE.write_text(key_pem, encoding="utf-8")
-    CERT_FILE.write_text(cert_pem if cert_pem.endswith("\n") else cert_pem + "\n",
-                         encoding="utf-8")
-    CSR_FILE.write_text(csr_pem, encoding="utf-8")
+    # Write each artifact atomically so an interrupted setup cannot leave a
+    # partially-written private key or certificate.
+    for destination, content in (
+        (KEY_FILE, key_pem),
+        (CERT_FILE, cert_pem if cert_pem.endswith("\n") else cert_pem + "\n"),
+        (CSR_FILE, csr_pem),
+    ):
+        temporary = destination.with_name(destination.name + ".tmp")
+        temporary.write_text(content, encoding="utf-8")
+        temporary.replace(destination)
+    try:
+        KEY_FILE.chmod(0o600)
+    except OSError:
+        pass
     print(f"Saved {KEY_FILE.name} and {CERT_FILE.name} for IP {ip} "
           f"(old files kept as *.bak).")
 

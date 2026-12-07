@@ -5,7 +5,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis"
+    "dist": "npx --yes electron-builder@25.1.8 --win nsis"
   },
   "author": "",
   "license": "MIT",
@@ -38,20 +38,8 @@
         "to": "setup_webhook.py"
       },
       {
-        "from": "../operators.csv",
-        "to": "operators.csv"
-      },
-      {
         "from": "../requirements.txt",
         "to": "requirements.txt"
-      },
-      {
-        "from": "../server.crt",
-        "to": "server.crt"
-      },
-      {
-        "from": "../server.key",
-        "to": "server.key"
       },
       {
         "from": "build-extra/config.json",
@@ -60,6 +48,26 @@
       {
         "from": "build-extra/messages.csv",
         "to": "messages.csv"
+      },
+      {
+        "from": "../operators.example.csv",
+        "to": "operators.csv"
+      },
+      {
+        "from": "../workflow_store.py",
+        "to": "workflow_store.py"
+      },
+      {
+        "from": "../workflow_api.py",
+        "to": "workflow_api.py"
+      },
+      {
+        "from": "../workflow_admin.py",
+        "to": "workflow_admin.py"
+      },
+      {
+        "from": "../dashboard",
+        "to": "dashboard"
       }
     ],
     "directories": {

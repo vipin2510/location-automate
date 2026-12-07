@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('api', {
   exportCsv: (rows) => ipcRenderer.invoke('export-csv', rows),
   copyText: (text) => ipcRenderer.invoke('copy-text', text),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
+  openWorkflowDashboard: () => ipcRenderer.invoke('open-workflow-dashboard'),
 
   startBackend: (args) => ipcRenderer.invoke('start-backend', args),
   stopBackend: () => ipcRenderer.invoke('stop-backend'),

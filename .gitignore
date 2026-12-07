@@ -3,6 +3,7 @@ config.json
 server.key
 server.crt
 server.csr
+server.*.bak
 csr.json
 operators.csv
 .claude/
@@ -13,7 +14,10 @@ messages.*.csv
 messages.xlsx
 *.log
 seen_inbox*.json
+send_state.json
+*.lock
 *.tmp
+*.tmp.*
 
 # --- Build output & large binaries ---
 *.zip
@@ -27,3 +31,9 @@ __pycache__/
 # Clean templates used by the electron build
 !electron/build-extra/config.json
 !electron/build-extra/messages.csv
+
+# Workflow database contains phone numbers, consent replies and audit history
+workflow.db
+workflow.db-*
+workflow.db-shm
+workflow.db-wal
