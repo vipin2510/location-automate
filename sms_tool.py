@@ -39,7 +39,33 @@ BASE_DIR = Path(__file__).resolve().parent
 CONFIG = json.loads((BASE_DIR / "config.json").read_text(encoding="utf-8"))
 
 GATEWAY = CONFIG["gateway"]
-GATEWAY_URL = f"http://{GATEWAY['host']}:{GATEWAY['port']}"
+# Connection mode: "local" talks to the phone's own Local Server over Wi-Fi
+# (http://<phone-ip>:<port>); "cloud" talks to the hosted SMS-Gate API using the
+# cloud account credentials. Both expose the same 3rdparty endpoints we use.
+GATEWAY_MODE = str(GATEWAY.get("mode", "local")).strip().lower()
+
+
+def _normalize_cloud_url(raw):
+    """Correct the cloud base URL. The hosted SMS-Gate cloud always lives at
+    https://api.sms-gate.app/3rdparty/v1 on the default TLS port (443); the
+    app's screen can read like 'api.sms-gate.app:433', a mistyped 443 that
+    points at a dead port and only times out. For that known host we ignore
+    any port/path and use the canonical base. Other hosts pass through."""
+    from urllib.parse import urlparse
+    default = "https://api.sms-gate.app/3rdparty/v1"
+    s = str(raw or "").strip()
+    if not s:
+        return default
+    u = urlparse(s if "://" in s else "https://" + s)
+    if u.hostname == "api.sms-gate.app":
+        return default
+    return s.rstrip("/")
+
+
+if GATEWAY_MODE == "cloud":
+    GATEWAY_URL = _normalize_cloud_url(GATEWAY.get("cloud_url"))
+else:
+    GATEWAY_URL = f"http://{GATEWAY['host']}:{GATEWAY['port']}"
 AUTH = (GATEWAY["username"], GATEWAY["password"])
 WEBHOOK_PORT = CONFIG["webhook"]["port"]
 DATA_PATH = (BASE_DIR / (CONFIG.get("file_path") or CONFIG["xlsx_path"])).resolve()
@@ -576,6 +602,10 @@ def start_webhook():
     Non-fatal: if the TLS cert/port aren't usable we just log it and rely on
     inbox polling, which captures the same replies.
     """
+    if GATEWAY_MODE == "cloud":
+        log("Webhook enabled but mode is 'cloud' - the LAN webhook listener isn't "
+            "reachable from the hosted gateway. Using inbox polling instead.")
+        return
     if not (CERT_FILE.exists() and KEY_FILE.exists()):
         log(f"Webhook enabled in config but {CERT_FILE.name}/{KEY_FILE.name} are "
             f"missing - run setup_webhook.py to issue them. Using inbox polling.")

@@ -6,6 +6,9 @@ contextBridge.exposeInMainWorld('api', {
   getNetworkInfo: () => ipcRenderer.invoke('get-network-info'),
   scanGateway: (args) => ipcRenderer.invoke('scan-gateway', args),
   testConnection: (args) => ipcRenderer.invoke('test-connection', args),
+  inboxFetch: (args) => ipcRenderer.invoke('inbox-fetch', args),
+  cloudInboxStart: () => ipcRenderer.invoke('cloud-inbox-start'),
+  cloudInboxStatus: () => ipcRenderer.invoke('cloud-inbox-status'),
 
   loadConfig: () => ipcRenderer.invoke('load-config'),
   saveConfig: (args) => ipcRenderer.invoke('save-config', args),
@@ -24,6 +27,15 @@ contextBridge.exposeInMainWorld('api', {
   stopBackend: () => ipcRenderer.invoke('stop-backend'),
   backendRunning: () => ipcRenderer.invoke('backend-running'),
 
+  waStart: () => ipcRenderer.invoke('wa-start'),
+  waStatus: () => ipcRenderer.invoke('wa-status'),
+  waPending: () => ipcRenderer.invoke('wa-pending'),
+  waApprove: (mobiles) => ipcRenderer.invoke('wa-approve', mobiles),
+  waReject: (mobiles) => ipcRenderer.invoke('wa-reject', mobiles),
+
   onLog: (cb) => ipcRenderer.on('backend-log', (_e, payload) => cb(payload)),
   onBackendState: (cb) => ipcRenderer.on('backend-state', (_e, payload) => cb(payload)),
+  onWaStatusChanged: (cb) => ipcRenderer.on('wa-status-changed', () => cb()),
+  onWaPendingChanged: (cb) => ipcRenderer.on('wa-pending-changed', () => cb()),
+  onInboxChanged: (cb) => ipcRenderer.on('inbox-changed', () => cb()),
 });

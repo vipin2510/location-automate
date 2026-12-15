@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
   <title>Location Tool</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -36,25 +36,52 @@
   <!-- 2. CONNECTION ------------------------------------------------------ -->
   <section class="panel">
     <h2>2 · Connection</h2>
-    <div class="net-box">
-      <div><span class="muted">Phone must join the same network as this PC:</span></div>
-      <div class="net-grid">
-        <div>Wi-Fi router</div><div id="netRouter">…</div>
-        <div>This PC</div><div id="netPc">…</div>
-        <div>Wi-Fi name (SSID)</div><div id="netSsid">…</div>
+
+    <div class="row">
+      <label>Mode
+        <select id="mode">
+          <option value="local">Local phone (same Wi-Fi)</option>
+          <option value="cloud">SMS-Gate Cloud (hosted)</option>
+        </select>
+      </label>
+    </div>
+
+    <!-- LOCAL mode: phone on the same Wi-Fi -->
+    <div id="localFields">
+      <div class="net-box">
+        <div><span class="muted">Phone must join the same network as this PC:</span></div>
+        <div class="net-grid">
+          <div>Wi-Fi router</div><div id="netRouter">…</div>
+          <div>This PC</div><div id="netPc">…</div>
+          <div>Wi-Fi name (SSID)</div><div id="netSsid">…</div>
+        </div>
+      </div>
+
+      <div class="row">
+        <label>Phone IP
+          <input id="host" type="text" placeholder="192.168.x.x" />
+        </label>
+        <button id="scanBtn">Auto-detect phone</button>
+      </div>
+    </div>
+
+    <!-- CLOUD mode: hosted SMS-Gate API with cloud account credentials -->
+    <div id="cloudFields" style="display:none">
+      <p class="muted small">Uses the hosted SMS-Gate API. Enter the <b>Cloud</b> username &amp;
+         password from the SMS Gateway app (Cloud server), not the dashboard login.</p>
+      <div class="row">
+        <label>Cloud username
+          <input id="cloudUser" type="text" placeholder="cloud username" />
+        </label>
+        <label>API base URL
+          <input id="cloudUrl" type="text" placeholder="https://api.sms-gate.app/3rdparty/v1" />
+        </label>
       </div>
     </div>
 
     <div class="row">
-      <label>Phone IP
-        <input id="host" type="text" placeholder="192.168.x.x" />
-      </label>
-      <button id="scanBtn">Auto-detect phone</button>
-    </div>
-
-    <div class="row">
       <label>Gateway password
-        <input id="password" type="text" placeholder="from the phone app" />
+        <input id="password" type="text" placeholder="from the phone app / cloud account" />
       </label>
       <button id="testBtn">Test connection</button>
     </div>
@@ -107,9 +134,78 @@
     </div>
   </section>
 
-  <!-- 4. RUN ------------------------------------------------------------- -->
+  <!-- 4. WHATSAPP INTAKE (optional) -------------------------------------- -->
   <section class="panel">
-    <h2>4 · Run</h2>
+    <h2>4 · WhatsApp intake <span class="muted small">(optional)</span></h2>
+    <p class="muted small">Link a WhatsApp number by scanning the QR. People can then send a mobile
+       number to that WhatsApp; it is validated and its carrier looked up, then it lands in the
+       <b>review list</b> below. You approve a number to add it to the list to locate (section 3) —
+       nothing is located automatically from an incoming message, and no result is sent back to anyone.</p>
+
+    <div class="row">
+      <button id="waStartBtn">Connect WhatsApp</button>
+      <span id="waStatus" class="status"></span>
+    </div>
+    <div id="waQrWrap" style="display:none;margin:10px 0">
+      <div class="muted small">On your phone: WhatsApp → Settings → Linked devices → Link a device, then scan:</div>
+      <img id="waQr" alt="WhatsApp QR" width="240" height="240" style="margin-top:8px;border:1px solid #ccc;border-radius:8px" />
+    </div>
+
+    <div class="table-wrap">
+      <table id="waGrid">
+        <thead>
+          <tr><th><input type="checkbox" id="waCheckAll" /></th><th>mobile</th><th>operator</th><th>from</th><th>received</th></tr>
+        </thead>
+        <tbody id="waGridBody"></tbody>
+      </table>
+    </div>
+    <div class="row">
+      <button id="waApproveBtn" class="primary">Approve → add to locate list</button>
+      <button id="waRejectBtn">Reject</button>
+      <button id="waRefreshBtn">Refresh</button>
+      <span id="waListStatus" class="status"></span>
+    </div>
+  </section>
+
+  <!-- 5. RECEIVED SMS (gateway inbox) ------------------------------------ -->
+  <section class="panel">
+    <h2>5 · Received SMS <span class="muted small">(gateway inbox)</span></h2>
+    <p class="muted small">Every SMS received by the connected phone / cloud account, newest first.
+       This is a live read of the gateway inbox — it refreshes automatically every 10 seconds.</p>
+    <div class="row" id="cloudInboxRow" style="display:none">
+      <button id="cloudInboxBtn">Enable cloud receiving</button>
+      <span id="cloudInboxStatus" class="status"></span>
+    </div>
+    <p class="muted small" id="cloudInboxHint" style="display:none">
+      Cloud mode can't be polled for received SMS — the gateway pushes them to a webhook.
+      Click <b>Enable cloud receiving</b>: the app opens a secure tunnel and registers it so
+      every SMS the phone receives appears below. Keep the app open for it to keep receiving.
+    </p>
+    <div class="row">
+      <button id="inboxRefreshBtn">Refresh now</button>
+      <label class="small">Show
+        <select id="inboxLimit">
+          <option value="50">50</option>
+          <option value="100" selected>100</option>
+          <option value="200">200</option>
+          <option value="500">500</option>
+        </select>
+      </label>
+      <span id="inboxStatus" class="status"></span>
+    </div>
+    <div class="table-wrap">
+      <table id="inboxGrid">
+        <thead>
+          <tr><th>from</th><th>message</th><th>received</th></tr>
+        </thead>
+        <tbody id="inboxGridBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 6. RUN ------------------------------------------------------------- -->
+  <section class="panel">
+    <h2>6 · Run</h2>
     <div class="row">
       <button id="startBtn" class="primary">Start sending &amp; listening</button>
       <button id="stopBtn" disabled>Stop</button>
