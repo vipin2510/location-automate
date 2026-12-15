@@ -1,0 +1,8 @@
+# Caddy reverse proxy with automatic HTTPS.
+# {$DOMAIN} comes from the environment (set DOMAIN in .env).
+# Caddy obtains and renews a Let's Encrypt certificate for it automatically.
+
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy backend:8000
+}

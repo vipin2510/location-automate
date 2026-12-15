@@ -1,0 +1,61 @@
+# Location Automate — full VPS stack.
+#
+#   1. Copy .env.example to .env and fill it in.
+#   2. Run the Supabase schema (supabase_schema.sql) in your Supabase project.
+#   3. docker compose up -d --build
+#   4. Point your domain (DOMAIN in .env) at this server; Caddy gets HTTPS.
+#
+# Caddy terminates TLS and reverse-proxies to the backend. The backend serves
+# the dashboard + API, receives the gateway's sms:received webhook, and talks to
+# the WhatsApp sidecar over the internal network.
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      WHATSAPP_URL: http://whatsapp:3000
+    volumes:
+      # config.json holds the gateway credentials (gitignored). Provide it.
+      - ./config.json:/app/config.json:ro
+    depends_on:
+      - whatsapp
+    expose:
+      - "8000"
+
+  whatsapp:
+    build:
+      context: ./whatsapp
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: http://backend:8000
+      SIDECAR_TOKEN: ${SIDECAR_TOKEN}
+      PORT: "3000"
+    volumes:
+      - wa_auth:/data/wwebjs_auth
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+
+volumes:
+  wa_auth:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,15 @@
+{
+  "name": "location-automate-whatsapp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WhatsApp sidecar for Location Automate: links a device, forwards submitted numbers to the backend review queue.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "qrcode": "^1.5.3",
+    "whatsapp-web.js": "^1.23.0"
+  }
+}

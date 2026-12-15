@@ -51,6 +51,31 @@ def send_sms(numbers, text):
     return resp.json() if resp.content else {}
 
 
+def register_received_webhook(public_webhook_url):
+    """Point the gateway's sms:received webhook at our public URL, clearing any
+    previous sms:received registrations first. Returns the created record."""
+    g = _settings()
+    auth = (g["username"], g["password"])
+    base = g["base_url"]
+    try:
+        existing = requests.get(f"{base}/webhooks", auth=auth, timeout=15)
+        if existing.ok:
+            for w in (existing.json() or []):
+                if w.get("event") == "sms:received" and w.get("id"):
+                    try:
+                        requests.delete(f"{base}/webhooks/{w['id']}", auth=auth, timeout=15)
+                    except requests.RequestException:
+                        pass
+    except requests.RequestException:
+        pass
+    resp = requests.post(
+        f"{base}/webhooks", auth=auth,
+        json={"url": public_webhook_url, "event": "sms:received"}, timeout=15,
+    )
+    resp.raise_for_status()
+    return resp.json() if resp.content else {}
+
+
 def fetch_inbox(limit=100):
     """Received SMS (LOCAL mode only — the cloud has no inbox pull; it pushes to
     the /webhook route instead). Returns a list of {id, from, text, at}."""

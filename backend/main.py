@@ -15,13 +15,16 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import requests
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import gateway
 from . import supabasedb as db
-from .config import gateway_settings, supabase_configured
+from .config import gateway_settings, server_settings, supabase_configured
 from .parsing import (build_message, is_valid_mobile, normalize, operator_key,
                       parse_location, queried_numbers)
 
@@ -76,6 +79,51 @@ class IntakeBody(BaseModel):
 class SettingBody(BaseModel):
     key: str
     value: dict | list | str | int | float | bool | None
+
+
+class WaSendBody(BaseModel):
+    to: str
+    text: str
+
+
+# ----------------------------------------------------------------- whatsapp sidecar proxy
+
+def _wa(method, path, **kw):
+    srv = server_settings()
+    headers = {}
+    if srv["sidecar_token"]:
+        headers["x-sidecar-token"] = srv["sidecar_token"]
+    try:
+        r = requests.request(method, f"{srv['whatsapp_url']}{path}",
+                             headers=headers, timeout=20, **kw)
+    except requests.RequestException as e:
+        raise HTTPException(status_code=503, detail=f"WhatsApp service unreachable: {e}")
+    return r
+
+
+@app.get("/whatsapp/status")
+def wa_status():
+    r = _wa("GET", "/status")
+    return r.json()
+
+
+@app.get("/whatsapp/qr")
+def wa_qr():
+    """Return the current QR as a PNG (for linking a device), or 204 if none."""
+    r = _wa("GET", "/qr.png")
+    if r.status_code == 204 or not r.content:
+        return Response(status_code=204)
+    return Response(content=r.content, media_type="image/png")
+
+
+@app.post("/whatsapp/start")
+def wa_start():
+    return _wa("POST", "/start").json()
+
+
+@app.post("/whatsapp/send")
+def wa_send(body: WaSendBody):
+    return _wa("POST", "/send", json={"to": body.to, "text": body.text}).json()
 
 
 # ----------------------------------------------------------------- health
@@ -315,3 +363,45 @@ def put_setting(body: SettingBody):
     return db.insert("app_settings",
                     {"key": body.key, "value": body.value, "updated_at": _now()},
                     upsert=True)
+
+
+# ----------------------------------------------------------------- webhook registration
+
+@app.post("/webhook/register")
+def register_webhook():
+    """Point the gateway's sms:received webhook at PUBLIC_BASE_URL + /webhook.
+    On a VPS with a public HTTPS URL this needs no tunnel."""
+    srv = server_settings()
+    base = srv["public_base_url"]
+    if not base:
+        raise HTTPException(status_code=400, detail="PUBLIC_BASE_URL is not set.")
+    if not base.startswith("https://"):
+        raise HTTPException(status_code=400,
+                           detail="PUBLIC_BASE_URL must be https:// (the gateway requires TLS).")
+    try:
+        rec = gateway.register_received_webhook(base + "/webhook")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Webhook registration failed: {e}")
+    return {"ok": True, "registered": base + "/webhook", "record": rec}
+
+
+@app.on_event("startup")
+def _startup_register():
+    srv = server_settings()
+    g = gateway_settings()
+    if (srv["auto_register_webhook"] and g["mode"] == "cloud"
+            and srv["public_base_url"].startswith("https://")):
+        try:
+            gateway.register_received_webhook(srv["public_base_url"] + "/webhook")
+            print(f"[startup] registered sms:received webhook -> {srv['public_base_url']}/webhook")
+        except Exception as e:
+            print(f"[startup] webhook auto-registration skipped: {e}")
+
+
+# ----------------------------------------------------------------- static web dashboard
+# Mounted LAST so every API route above takes precedence. Serves web/index.html
+# at "/" and its assets. Absent in some dev setups — guard so import never fails.
+
+_WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+if _WEB_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=str(_WEB_DIR), html=True), name="web")

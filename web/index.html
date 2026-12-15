@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Location Automate</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <h1>Location Automate</h1>
+    <div class="statuses">
+      <span id="stGateway" class="pill">gateway …</span>
+      <span id="stSupabase" class="pill">supabase …</span>
+      <span id="stWa" class="pill">whatsapp …</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- Operators -->
+    <section class="panel">
+      <h2>Operators &amp; routing</h2>
+      <p class="muted small">How each network's request is formatted and which service number it is sent to.</p>
+      <table id="opTable"><thead><tr><th>operator</th><th>format</th><th>service number</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <input id="opName" placeholder="operator (jio/airtel/idea/bsnl)" />
+        <input id="opFormat" placeholder="format e.g. {num} or CEL {num}" value="{num}" />
+        <input id="opTarget" placeholder="service number" />
+        <button class="primary" id="opAdd">Save operator</button>
+        <span id="opMsg" class="small"></span>
+      </div>
+    </section>
+
+    <!-- Locate requests -->
+    <section class="panel">
+      <h2>Locate requests</h2>
+      <p class="muted small">Add a number (carrier auto-looked up if blank). Created as <b>pending</b> — it is sent only when you click <b>Send</b>.</p>
+      <div class="row">
+        <input id="reqMobile" placeholder="10-digit mobile" />
+        <input id="reqOperator" placeholder="operator (optional)" />
+        <button class="primary" id="reqAdd">Add request</button>
+        <button id="reqRefresh">Refresh</button>
+        <span id="reqMsg" class="small"></span>
+      </div>
+      <table id="reqTable"><thead><tr>
+        <th>mobile</th><th>operator</th><th>status</th><th>reply</th><th>location</th><th>sent</th><th></th>
+      </tr></thead><tbody></tbody></table>
+    </section>
+
+    <!-- WhatsApp -->
+    <section class="panel">
+      <h2>WhatsApp intake</h2>
+      <p class="muted small">Link a device, then people can send a number to it. Submissions land in the review list below —
+        nothing is located automatically; you approve a number to create a pending request.</p>
+      <div class="row">
+        <button id="waConnect">Connect / refresh QR</button>
+        <span id="waStatusMsg" class="small"></span>
+      </div>
+      <img id="waQr" class="qr" style="display:none" alt="WhatsApp QR" />
+      <table id="intakeTable"><thead><tr><th>mobile</th><th>operator</th><th>from</th><th>received</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <!-- Received SMS -->
+    <section class="panel">
+      <h2>Received SMS</h2>
+      <div class="row">
+        <button id="inboxRefresh">Refresh</button>
+        <span id="inboxMsg" class="small muted"></span>
+      </div>
+      <table id="inboxTable"><thead><tr><th>from</th><th>message</th><th>received</th></tr></thead><tbody></tbody></table>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

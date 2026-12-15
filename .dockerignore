@@ -1,0 +1,23 @@
+# Keep secrets and local cruft out of the Docker build context.
+.git
+.env
+backend/.env
+config.json
+operators.csv
+messages*.csv
+messages*.xlsx
+*.log
+seen_inbox*.json
+server.key
+server.crt
+server.csr
+csr.json
+__pycache__/
+*.pyc
+electron/
+received_sms.csv
+whatsapp_pending.csv
+whatsapp/node_modules/
+node_modules/
+*.zip
+demo.*

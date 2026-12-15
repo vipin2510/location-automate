@@ -83,3 +83,18 @@ def supabase_settings():
 def supabase_configured():
     s = supabase_settings()
     return bool(s["url"] and s["service_key"])
+
+
+def server_settings():
+    """Server/deployment settings (from env; set in docker-compose / .env)."""
+    return {
+        # Public HTTPS base URL of this backend, e.g. https://sms.example.com
+        # Used to register the gateway's sms:received webhook ( + '/webhook' ).
+        "public_base_url": os.environ.get("PUBLIC_BASE_URL", "").rstrip("/"),
+        # Internal URL of the WhatsApp Node sidecar.
+        "whatsapp_url": os.environ.get("WHATSAPP_URL", "http://whatsapp:3000").rstrip("/"),
+        # Shared secret between backend and sidecar (internal calls).
+        "sidecar_token": os.environ.get("SIDECAR_TOKEN", ""),
+        # Auto-register the gateway webhook on startup when a public URL is set.
+        "auto_register_webhook": os.environ.get("AUTO_REGISTER_WEBHOOK", "1") not in ("0", "false", "False", ""),
+    }
