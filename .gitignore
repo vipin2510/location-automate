@@ -36,3 +36,7 @@ electron/.wwebjs_cache/
 # cloud receiver
 electron/bin/cloudflared.exe
 received_sms.csv
+
+# backend secrets
+.env
+backend/.env

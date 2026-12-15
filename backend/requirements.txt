@@ -1,0 +1,4 @@
+# Backend API dependencies (in addition to the repo-root requirements.txt).
+fastapi>=0.110
+uvicorn[standard]>=0.29
+requests>=2.31
