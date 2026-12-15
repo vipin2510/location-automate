@@ -13,7 +13,9 @@
     "electron": "^32.0.0"
   },
   "dependencies": {
-    "papaparse": "^5.4.1"
+    "papaparse": "^5.4.1",
+    "qrcode": "^1.5.3",
+    "whatsapp-web.js": "^1.23.0"
   },
   "build": {
     "appId": "com.locationautomate.app",

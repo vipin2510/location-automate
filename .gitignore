@@ -27,3 +27,12 @@ __pycache__/
 # Clean templates used by the electron build
 !electron/build-extra/config.json
 !electron/build-extra/messages.csv
+
+# WhatsApp intake (local runtime state)
+whatsapp_pending.csv
+electron/.wwebjs_auth/
+electron/.wwebjs_cache/
+
+# cloud receiver
+electron/bin/cloudflared.exe
+received_sms.csv

@@ -10,6 +10,8 @@ let port = 8080;
 let username = 'sms';
 let subnet = '';
 let running = false;
+let mode = 'local';
+let cloudUrl = 'https://api.sms-gate.app/3rdparty/v1';
 const dirtyRows = new Set(); // grid row indices the user is editing (don't auto-overwrite)
 
 // ------------------------------------------------------------- connection
@@ -26,8 +28,35 @@ async function loadConn() {
   const cfg = await window.api.loadConfig();
   port = cfg.port || 8080;
   username = cfg.username || 'sms';
+  mode = cfg.mode || 'local';
+  cloudUrl = cfg.cloudUrl || cloudUrl;
   $('host').value = cfg.host || '';
   $('password').value = cfg.password || '';
+  $('cloudUser').value = cfg.username || '';
+  $('cloudUrl').value = cloudUrl;
+  $('mode').value = mode;
+  applyMode();
+}
+
+// Show the fields that belong to the selected mode.
+function applyMode() {
+  mode = $('mode').value;
+  $('localFields').style.display = mode === 'cloud' ? 'none' : '';
+  $('cloudFields').style.display = mode === 'cloud' ? '' : 'none';
+}
+$('mode').addEventListener('change', applyMode);
+
+// The connection settings to send to the main process. `user` is read by
+// test-connection; `username` is what gets persisted into config.json.
+function connParams() {
+  const m = $('mode').value;
+  if (m === 'cloud') {
+    const user = $('cloudUser').value.trim() || 'sms';
+    return { mode: m, user, username: user, password: $('password').value,
+             cloudUrl: $('cloudUrl').value.trim() || cloudUrl };
+  }
+  return { mode: m, host: $('host').value.trim(), port, user: username, username,
+           password: $('password').value };
 }
 
 $('scanBtn').addEventListener('click', async () => {
@@ -49,16 +78,20 @@ $('scanBtn').addEventListener('click', async () => {
 
 $('testBtn').addEventListener('click', async () => {
   const status = $('connStatus');
-  const host = $('host').value.trim();
-  const password = $('password').value;
-  if (!host) { status.className = 'status bad'; status.textContent = 'Enter the phone IP first.'; return; }
+  const p = connParams();
+  if (p.mode === 'local' && !p.host) { status.className = 'status bad'; status.textContent = 'Enter the phone IP first.'; return; }
+  if (p.mode === 'cloud' && !p.user) { status.className = 'status bad'; status.textContent = 'Enter the cloud username first.'; return; }
   status.className = 'status'; status.textContent = 'Testing…';
-  const r = await window.api.testConnection({ host, port, user: username, password });
+  const r = await window.api.testConnection(p);
   if (r.ok) {
-    await window.api.saveConfig({ host, password });
+    await window.api.saveConfig(p);
     status.className = 'status ok';
-    const chg = r.charging ? ', charging' : '';
-    status.textContent = `Connected ✓  battery ${r.battery}%${chg}, internet ${r.connection ? 'up' : 'down'} (app v${r.version}). Settings saved.`;
+    if (r.cloud && r.battery === undefined) {
+      status.textContent = `Connected to cloud ✓${r.version ? ` (app v${r.version})` : ''}. Settings saved.`;
+    } else {
+      const chg = r.charging ? ', charging' : '';
+      status.textContent = `Connected ✓  battery ${r.battery}%${chg}, internet ${r.connection ? 'up' : 'down'} (app v${r.version}). Settings saved.`;
+    }
   } else {
     status.className = 'status bad';
     status.textContent = `Failed: ${r.error}`;
@@ -511,11 +544,11 @@ function setRunning(on) {
 }
 
 $('startBtn').addEventListener('click', async () => {
-  const host = $('host').value.trim();
-  const password = $('password').value;
-  if (!host) { $('connStatus').className = 'status bad'; $('connStatus').textContent = 'Set the phone IP first.'; return; }
+  const p = connParams();
+  if (p.mode === 'local' && !p.host) { $('connStatus').className = 'status bad'; $('connStatus').textContent = 'Set the phone IP first.'; return; }
+  if (p.mode === 'cloud' && !p.user) { $('connStatus').className = 'status bad'; $('connStatus').textContent = 'Set the cloud username first.'; return; }
   $('log').textContent = '';
-  const r = await window.api.startBackend({ host, password });
+  const r = await window.api.startBackend(p);
   if (!r.ok) { appendLog({ label: 'err', line: r.error }); }
 });
 
@@ -523,6 +556,191 @@ $('stopBtn').addEventListener('click', () => window.api.stopBackend());
 
 window.api.onLog(appendLog);
 window.api.onBackendState((s) => setRunning(s.running));
+
+// ------------------------------------------------------------- WhatsApp intake
+
+function waSetStatus(text, cls) {
+  const s = $('waStatus');
+  s.className = 'status ' + (cls || '');
+  s.textContent = text;
+}
+
+async function refreshWaStatus() {
+  const st = await window.api.waStatus();
+  if (!st.available) {
+    waSetStatus('whatsapp-web.js is not installed — run "npm install" in the electron folder.', 'bad');
+    $('waStartBtn').disabled = true;
+    return;
+  }
+  if (st.connected) {
+    waSetStatus('Connected ✓', 'ok');
+    $('waQrWrap').style.display = 'none';
+    $('waStartBtn').disabled = true;
+  } else if (st.qr) {
+    waSetStatus('Scan the QR to link a WhatsApp number.', '');
+    $('waQr').src = st.qr;
+    $('waQrWrap').style.display = '';
+    $('waStartBtn').disabled = true;
+  } else if (st.status === 'starting') {
+    waSetStatus('Starting WhatsApp…', '');
+    $('waStartBtn').disabled = true;
+  } else if (st.status === 'error') {
+    waSetStatus('Error: ' + (st.error || 'unknown'), 'bad');
+    $('waQrWrap').style.display = 'none';
+    $('waStartBtn').disabled = false;
+  } else if (st.status === 'disconnected') {
+    waSetStatus('Disconnected — click Connect to re-link.', 'bad');
+    $('waQrWrap').style.display = 'none';
+    $('waStartBtn').disabled = false;
+  } else {
+    waSetStatus('Not connected.', '');
+    $('waStartBtn').disabled = false;
+  }
+}
+
+$('waStartBtn').addEventListener('click', async () => {
+  waSetStatus('Starting WhatsApp…', '');
+  $('waStartBtn').disabled = true;
+  const r = await window.api.waStart();
+  if (!r.ok) waSetStatus('Error: ' + r.error, 'bad');
+  await refreshWaStatus();
+});
+
+function waSelectedMobiles() {
+  return [...$('waGridBody').querySelectorAll('input.wa-check:checked')].map((c) => c.dataset.mobile);
+}
+
+async function loadWaPending() {
+  const rows = await window.api.waPending();
+  const body = $('waGridBody');
+  body.innerHTML = '';
+  if (!rows.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 5; td.className = 'muted'; td.textContent = 'No numbers waiting for review.';
+    tr.appendChild(td); body.appendChild(tr);
+    $('waCheckAll').checked = false;
+    return;
+  }
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    const c = document.createElement('td');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.className = 'wa-check'; cb.dataset.mobile = r.mobile;
+    c.appendChild(cb); tr.appendChild(c);
+    for (const k of ['mobile', 'operator', 'from_wa', 'received_at']) {
+      const td = document.createElement('td');
+      td.textContent = k === 'operator' ? (r[k] || '(unknown)') : (r[k] || '');
+      tr.appendChild(td);
+    }
+    body.appendChild(tr);
+  }
+}
+
+$('waCheckAll').addEventListener('change', (e) => {
+  for (const cb of $('waGridBody').querySelectorAll('input.wa-check')) cb.checked = e.target.checked;
+});
+
+$('waApproveBtn').addEventListener('click', async () => {
+  const mob = waSelectedMobiles();
+  const s = $('waListStatus');
+  if (!mob.length) { s.className = 'status bad'; s.textContent = 'Select at least one number.'; return; }
+  const r = await window.api.waApprove(mob);
+  s.className = 'status ok';
+  s.textContent = `Approved ${r.count} → added to the locate list in section 3.`;
+  await loadWaPending();
+  await loadGrid();
+  setTimeout(() => (s.textContent = ''), 5000);
+});
+
+$('waRejectBtn').addEventListener('click', async () => {
+  const mob = waSelectedMobiles();
+  const s = $('waListStatus');
+  if (!mob.length) { s.className = 'status bad'; s.textContent = 'Select at least one number.'; return; }
+  await window.api.waReject(mob);
+  s.className = 'status ok';
+  s.textContent = `Rejected ${mob.length}.`;
+  await loadWaPending();
+  setTimeout(() => (s.textContent = ''), 4000);
+});
+
+$('waRefreshBtn').addEventListener('click', () => { loadWaPending(); refreshWaStatus(); });
+window.api.onWaStatusChanged(() => refreshWaStatus());
+window.api.onWaPendingChanged(() => loadWaPending());
+
+// ------------------------------------------------------------- received SMS
+
+const CLOUD_RX = {
+  idle: 'Not receiving yet — click “Enable cloud receiving”.',
+  tunneling: 'Opening secure tunnel…',
+  registering: 'Registering webhook with the gateway…',
+  listening: 'Receiving ✓ — new SMS appear below automatically.',
+  error: 'Error',
+};
+
+function renderCloudReceiver(receiver) {
+  // Show the cloud controls only in cloud mode (fetch result says cloud:true).
+  $('cloudInboxRow').style.display = '';
+  $('cloudInboxHint').style.display = '';
+  const st = $('cloudInboxStatus');
+  const r = receiver || { status: 'idle' };
+  const busy = r.status === 'tunneling' || r.status === 'registering';
+  $('cloudInboxBtn').disabled = busy || r.status === 'listening';
+  $('cloudInboxBtn').textContent = r.status === 'listening' ? 'Receiving' : 'Enable cloud receiving';
+  if (r.status === 'error') { st.className = 'status bad'; st.textContent = `Error: ${r.error || 'failed'}`; }
+  else if (r.status === 'listening') { st.className = 'status ok'; st.textContent = CLOUD_RX.listening; }
+  else { st.className = 'status'; st.textContent = CLOUD_RX[r.status] || ''; }
+}
+
+async function loadInbox() {
+  const status = $('inboxStatus');
+  const limit = $('inboxLimit').value;
+  status.className = 'status';
+  status.textContent = 'Loading…';
+  const r = await window.api.inboxFetch({ limit });
+  const body = $('inboxGridBody');
+  body.innerHTML = '';
+  if (r.cloud) renderCloudReceiver(r.receiver);
+  else { $('cloudInboxRow').style.display = 'none'; $('cloudInboxHint').style.display = 'none'; }
+  if (!r.ok) {
+    status.className = 'status bad';
+    status.textContent = `Could not read inbox: ${r.error}`;
+    return;
+  }
+  const msgs = r.messages || [];
+  if (!msgs.length) {
+    status.className = 'status';
+    status.textContent = r.cloud && (!r.receiver || r.receiver.status !== 'listening')
+      ? 'No messages yet — enable cloud receiving above.'
+      : 'No received messages yet.';
+    return;
+  }
+  for (const m of msgs) {
+    const tr = document.createElement('tr');
+    const fromTd = document.createElement('td');
+    fromTd.textContent = m.from || '(unknown)';
+    const textTd = document.createElement('td');
+    textTd.textContent = m.text || '';
+    const atTd = document.createElement('td');
+    atTd.className = 'small';
+    atTd.textContent = m.at ? String(m.at).replace('T', ' ').replace(/\.\d+Z?$/, '') : '';
+    tr.appendChild(fromTd); tr.appendChild(textTd); tr.appendChild(atTd);
+    body.appendChild(tr);
+  }
+  status.className = 'status ok';
+  status.textContent = `${msgs.length} message(s).`;
+}
+
+$('inboxRefreshBtn').addEventListener('click', loadInbox);
+$('inboxLimit').addEventListener('change', loadInbox);
+$('cloudInboxBtn').addEventListener('click', async () => {
+  $('cloudInboxBtn').disabled = true;
+  $('cloudInboxStatus').className = 'status';
+  $('cloudInboxStatus').textContent = 'Starting…';
+  await window.api.cloudInboxStart();
+  await loadInbox();
+});
+window.api.onInboxChanged(() => loadInbox());
 
 // ------------------------------------------------------------- init
 
@@ -533,5 +751,10 @@ window.api.onBackendState((s) => setRunning(s.running));
   await loadGrid();
   const st = await window.api.backendRunning();
   setRunning(st.running);
+  await refreshWaStatus();
+  await loadWaPending();
+  await loadInbox();
   setInterval(refreshStatuses, 3000);
+  setInterval(refreshWaStatus, 5000);
+  setInterval(loadInbox, 10000);
 })();
