@@ -20,7 +20,21 @@ SMS gateway (cloud) ──webhook──► https://DOMAIN/webhook
 - A **Supabase** project.
 - Your **SMS Gateway** account in **Cloud** mode (username + password).
 
-## Steps
+## Quick start (scripted)
+
+On the VPS, after cloning the repo and installing Docker:
+
+```bash
+bash deploy/bootstrap.sh
+```
+
+It prompts for every secret interactively (Supabase service_role key, gateway
+password, etc.) — nothing is passed on the command line — writes `.env` and
+`config.json` with `chmod 600`, then runs `docker compose up -d --build`.
+Re-running it reuses your previous answers. You still need to run
+[`supabase_schema.sql`](supabase_schema.sql) in Supabase once (step 2 below).
+
+## Steps (manual)
 
 1. **Clone & enter the repo** on the VPS.
 
